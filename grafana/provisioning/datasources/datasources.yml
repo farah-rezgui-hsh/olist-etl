@@ -1,0 +1,22 @@
+apiVersion: 1
+datasources:
+  - name: PostgreSQL (mart)
+    uid: pg
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: bi_reader            # nur Leserecht (Least Privilege)
+    isDefault: true
+    jsonData:
+      database: olist
+      sslmode: disable
+      postgresVersion: 1500
+    secureJsonData:
+      password: bi_reader
+  - name: Redis (cache)
+    uid: redis
+    type: redis-datasource
+    url: redis://redis:6379
+    jsonData:
+      client: standalone
+      poolSize: 5
+      timeout: 10

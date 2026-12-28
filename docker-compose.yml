@@ -1,0 +1,79 @@
+name: olist
+
+x-etl: &etl                      # gemeinsame Einstellungen fuer alle Python-Dienste
+  build: ./airflow
+  image: olist-etl:latest
+  environment: &etl-env
+    PG_DSN: host=postgres port=5432 dbname=olist user=olist password=olist
+    REDIS_HOST: redis
+    DATA_DIR: /opt/pipeline/data
+    RESULTS_DIR: /opt/pipeline/results
+  volumes:
+    - ./pipeline/olist_etl:/opt/pipeline/olist_etl:ro
+    - ./data:/opt/pipeline/data
+    - ./results:/opt/pipeline/results
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: olist
+      POSTGRES_USER: olist
+      POSTGRES_PASSWORD: olist
+    ports: ["5433:5432"]
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - pg-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U olist -d olist"]
+      interval: 5s
+      retries: 20
+  redis:                         # Key-Value-Cache fuer Kennzahlen und Bestellabfragen
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+  replay:                        # simulierte Quelle: eine Woche Bestellungen pro Minute
+    <<: *etl
+    command: ["python", "-m", "olist_etl.replay"]
+    environment:
+      <<: *etl-env
+      TICK_SECONDS: ${TICK_SECONDS:-60}
+      DAYS_PER_TICK: ${DAYS_PER_TICK:-7}
+      INJECT_ERROR_RATE: ${INJECT_ERROR_RATE:-0.01}
+    restart: unless-stopped
+  airflow:                       # Orchestrierung: Scheduler + Oberflaeche (Standalone wie Vorlesung S7)
+    <<: *etl
+    environment:
+      <<: *etl-env
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
+    volumes:
+      - ./pipeline/olist_etl:/opt/pipeline/olist_etl:ro
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./data:/opt/pipeline/data
+      - ./results:/opt/pipeline/results
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  grafana:                       # Dashboard: 5 KPIs + Monitoring
+    image: grafana/grafana:12.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_PLUGINS_PREINSTALL_SYNC: redis-datasource
+    ports: ["3000:3000"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      postgres: {condition: service_healthy}
+volumes:
+  pg-data:
+  redis-data:
+  grafana-data:

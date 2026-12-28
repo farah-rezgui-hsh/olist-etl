@@ -1,0 +1,9 @@
+data/raw/*.csv
+data/landing/*
+data/state/*
+data/chaos/*
+!data/**/.gitkeep
+__pycache__/
+*.pyc
+.env
+.vscode/
